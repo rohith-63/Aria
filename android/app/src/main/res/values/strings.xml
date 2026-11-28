@@ -1,0 +1,3 @@
+<resources>
+    <string name="a11y_desc">Lets Aria read the text on your screen only when you tap Ask screen or Summarize. Nothing is read in the background or stored.</string>
+</resources>

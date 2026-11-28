@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aria</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0e1117; color: #e8eaf0;
+         display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 14px 18px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #222838; }
+  header h1 { font-size: 20px; margin: 0; flex: 1; }
+  #status { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #222838; }
+  #status.ok { background: #114d38; }
+  select { background: #171b24; color: #e8eaf0; border: 1px solid #2b3142; border-radius: 8px; padding: 6px; }
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .empty { margin: auto; color: #8a90a2; text-align: center; line-height: 1.6; }
+  .msg { max-width: 75%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; }
+  .user { align-self: flex-end; background: #3d5afe; color: #fff; }
+  .aria { align-self: flex-start; background: #1b1f2a; }
+  .action { font-size: 13px; color: #8ad0ff; }
+  footer { padding: 12px; border-top: 1px solid #222838; }
+  form { display: flex; gap: 8px; align-items: center; }
+  input[type=text] { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid #2b3142;
+                     background: #171b24; color: #e8eaf0; font-size: 16px; }
+  button { border: 0; border-radius: 12px; padding: 12px 16px; background: #3d5afe; color: #fff;
+           font-size: 15px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  #mic { background: #ff5470; font-size: 20px; }
+  #mic.live { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .5; } }
+  .opts { font-size: 13px; color: #8a90a2; margin-top: 8px; display: flex; gap: 12px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Aria</h1>
+  <span id="status">checking…</span>
+  <select id="lang" aria-label="Language">
+    <option value="en-IN">English</option>
+    <option value="te-IN">తెలుగు</option>
+    <option value="hi-IN">हिन्दी</option>
+    <option value="ta-IN">தமிழ்</option>
+  </select>
+</header>
+
+<div id="log">
+  <div class="empty" id="empty">Tap the red mic and speak, or type below.<br>Try: “Set an alarm for 6 AM” or “What can I make with eggs and rice?”</div>
+</div>
+
+<footer>
+  <form id="form">
+    <button type="button" id="mic" title="Speak">🎤</button>
+    <input type="text" id="input" placeholder="Or type here" autocomplete="off">
+    <button type="submit" id="send">Send</button>
+  </form>
+  <div class="opts">
+    <label><input type="checkbox" id="speak" checked> Speak replies</label>
+    <span id="hint"></span>
+  </div>
+</footer>
+
+<script>
+const log = document.getElementById('log');
+const empty = document.getElementById('empty');
+const form = document.getElementById('form');
+const input = document.getElementById('input');
+const mic = document.getElementById('mic');
+const lang = document.getElementById('lang');
+const speakToggle = document.getElementById('speak');
+const statusEl = document.getElementById('status');
+const hint = document.getElementById('hint');
+const send = document.getElementById('send');
+
+// Conversation lives only in this page's memory; reloading clears it.
+const history = [];
+
+function addMsg(kind, text) {
+  empty.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'msg ' + kind;
+  div.textContent = text;          // textContent: never render model text as HTML
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+function speakText(text) {
+  if (!speakToggle.checked || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang.value;
+  speechSynthesis.speak(u);
+}
+
+async function ask(text) {
+  text = text.trim();
+  if (!text) return;
+  addMsg('user', text);
+  history.push({ role: 'user', text });
+  send.disabled = true;
+  hint.textContent = 'Thinking…';
+  try {
+    const r = await fetch('/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: history.slice(-12),
+        language: lang.value,
+        now: new Date().toString(),
+      }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Request failed');
+    const reply = data.reply || 'Okay.';
+    history.push({ role: 'assistant', text: reply });
+    addMsg('aria', reply);
+    if (data.actions && data.actions.length) {
+      const names = data.actions.map(a => a.name.replace(/_/g, ' ')).join(', ');
+      addMsg('action', 'Suggested actions (not run in the browser): ' + names);
+    }
+    speakText(reply);
+  } catch (err) {
+    addMsg('aria', 'Sorry, something went wrong: ' + err.message);
+  } finally {
+    send.disabled = false;
+    hint.textContent = '';
+  }
+}
+
+form.addEventListener('submit', e => {
+  e.preventDefault();
+  const t = input.value;
+  input.value = '';
+  ask(t);
+});
+
+// Voice input uses the browser's built-in speech recognition (Chrome or Edge).
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR) {
+  const rec = new SR();
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = e => addMsg('aria', 'Microphone problem: ' + e.error);
+  rec.onend = () => mic.classList.remove('live');
+  mic.addEventListener('click', () => {
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    rec.lang = lang.value;
+    mic.classList.add('live');
+    try { rec.start(); } catch (_) { mic.classList.remove('live'); }
+  });
+} else {
+  mic.disabled = true;
+  mic.title = 'Voice input needs Chrome or Edge';
+}
+
+fetch('/health').then(r => r.json()).then(h => {
+  if (h.ai_ready) {
+    statusEl.textContent = 'AI ready';
+    statusEl.classList.add('ok');
+  } else {
+    statusEl.textContent = 'Key not set';
+  }
+}).catch(() => { statusEl.textContent = 'Server offline'; });
+</script>
+</body>
+</html>

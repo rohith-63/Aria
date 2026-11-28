@@ -1,0 +1,10 @@
+services:
+  aria:
+    build: ./backend
+    ports:
+      - "3000:3000"
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}
+      APP_TOKEN: ${APP_TOKEN:-}
+    restart: unless-stopped
